@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Scooter BLE Control</title>
+<style>
+  :root{
+    --bg:#0f1115; --card:#181b22; --card2:#20242d; --line:#2b303b;
+    --txt:#e8eaef; --mut:#8b93a3; --acc:#3ddc97; --warn:#ffb020; --bad:#ff5c6c; --blue:#4da3ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--txt);
+       padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+  header{position:sticky;top:0;z-index:5;background:rgba(15,17,21,.92);backdrop-filter:blur(8px);
+         display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  header h1{font-size:17px;margin:0;flex:1}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--bad);flex:none}
+  .dot.on{background:var(--acc);box-shadow:0 0 8px var(--acc)}
+  main{max-width:720px;margin:0 auto;padding:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+  .card h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600}
+  button{font:inherit;color:var(--txt);background:var(--card2);border:1px solid var(--line);border-radius:10px;
+         padding:10px 12px;cursor:pointer;min-height:44px}
+  button:active{transform:scale(.97)}
+  button.pri{background:var(--acc);color:#06281a;border-color:var(--acc);font-weight:700}
+  button.dng{border-color:var(--bad);color:var(--bad)}
+  button.sel{outline:2px solid var(--acc);background:#163a2b}
+  button:disabled{opacity:.4}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  input,select,textarea{font:inherit;color:var(--txt);background:#0c0e12;border:1px solid var(--line);border-radius:8px;padding:8px;min-height:40px}
+  input.hex,textarea{font-family:ui-monospace,Menlo,Consolas,monospace;direction:ltr;text-align:left}
+  label{font-size:13px;color:var(--mut)}
+  .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+  .stat{background:var(--card2);border-radius:12px;padding:12px;text-align:center}
+  .stat .v{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+  .stat .l{font-size:12px;color:var(--mut)}
+  .battery{position:relative;height:34px;border:2px solid var(--mut);border-radius:8px;overflow:hidden;margin-bottom:10px}
+  .battery i{position:absolute;inset:0 auto 0 0;width:0;background:var(--acc);transition:width .4s}
+  .battery span{position:relative;display:block;text-align:center;line-height:30px;font-weight:700;mix-blend-mode:difference}
+  nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);
+      padding-bottom:env(safe-area-inset-bottom);z-index:5}
+  nav button{flex:1;border:0;border-radius:0;background:none;color:var(--mut);padding:12px 4px}
+  nav button.act{color:var(--acc)}
+  .tab{display:none}.tab.act{display:block}
+  #log{height:260px;overflow:auto;background:#0a0b0e;border-radius:8px;padding:8px;font:12px ui-monospace,Menlo,Consolas,monospace;direction:ltr;text-align:left;white-space:pre-wrap}
+  #log .rx{color:var(--acc)} #log .tx{color:var(--blue)} #log .er{color:var(--bad)} #log .in{color:var(--mut)}
+  .svc{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:8px}
+  .svc .u{font:12px ui-monospace,monospace;direction:ltr;text-align:left;color:var(--mut);word-break:break-all}
+  .chr{border-top:1px dashed var(--line);padding-top:8px;margin-top:8px}
+  .chr .p{font-size:11px;color:var(--warn)}
+  .chr button{min-height:34px;padding:4px 8px;font-size:13px}
+  .act-row{display:grid;grid-template-columns:1fr 2fr;gap:6px;align-items:center;margin-bottom:6px}
+  .pk{font:12px ui-monospace,monospace;direction:ltr;text-align:left;margin:2px 0}
+  .pk b{color:var(--warn);font-weight:400;background:#3a2a00}
+  .note{font-size:13px;color:var(--mut);line-height:1.5}
+  .warnbox{border:1px solid var(--warn);background:#2a2000;color:#ffd77a;border-radius:10px;padding:10px;font-size:13px;line-height:1.5}
+  .toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:#000;border:1px solid var(--line);
+         padding:10px 14px;border-radius:10px;opacity:0;transition:.3s;pointer-events:none;z-index:9}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <div class="dot" id="dot"></div>
+  <h1 id="devName">לא מחובר</h1>
+  <button class="pri" id="btnConnect">התחבר</button>
+</header>
+
+<main>
+<!-- ============ DASHBOARD ============ -->
+<section class="tab act" id="tab-dash">
+  <div id="noBt" class="warnbox" style="display:none;margin-bottom:14px">
+    הדפדפן הזה לא תומך ב-Web Bluetooth. פתח את האפליקציה ב-<b>Chrome באנדרואיד</b> (או Chrome/Edge במחשב) דרך כתובת https.
+    באייפון צריך את הדפדפן <b>Bluefy</b>.
+  </div>
+
+  <div class="card">
+    <h2>סוללה</h2>
+    <div class="battery"><i id="batBar"></i><span id="batTxt">--%</span></div>
+    <div class="stats">
+      <div class="stat"><div class="v" id="sSpeed">--</div><div class="l">מהירות (קמ"ש)</div></div>
+      <div class="stat"><div class="v" id="sVolt">--</div><div class="l">מתח (V)</div></div>
+      <div class="stat"><div class="v" id="sOdo">--</div><div class="l">ק"מ כולל</div></div>
+      <div class="stat"><div class="v" id="sTemp">--</div><div class="l">טמפ' (°C)</div></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnPoll">▶ התחל ריענון נתונים</button>
+      <span class="note" id="pollState"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>מצב נסיעה</h2>
+    <div class="grid" id="modeBtns">
+      <button data-act="mode1">🐢 Eco</button>
+      <button data-act="mode2">🚶 Drive</button>
+      <button data-act="mode3">🚀 Sport</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>שליטה</h2>
+    <div class="grid">
+      <button data-act="lock">🔒 נעילה</button>
+      <button data-act="unlock">🔓 שחרור</button>
+      <button data-act="lightOn">💡 אור דלוק</button>
+      <button data-act="lightOff">🌑 אור כבוי</button>
+      <button data-act="kickOff">⚡ ביטול התנעה בדחיפה</button>
+      <button data-act="kickOn">🦶 התנעה בדחיפה</button>
+      <button data-act="cruiseOn">🛣️ שיוט פעיל</button>
+      <button data-act="cruiseOff">✋ שיוט כבוי</button>
+      <button data-act="powerOff" class="dng">⏻ כיבוי</button>
+    </div>
+    <p class="note" style="margin-bottom:0">כפתור שאין לו פקודה מוגדרת בטאב "פקודות" יציג הודעה ולא ישלח כלום.</p>
+  </div>
+</section>
+
+<!-- ============ EXPLORER ============ -->
+<section class="tab" id="tab-explore">
+  <div class="card">
+    <h2>שירותים ומאפיינים (GATT)</h2>
+    <p class="note">אחרי החיבור תופיע כאן רשימת הערוצים של הקורקינט. בחר את הערוץ שכותבים אליו (TX) ואת הערוץ שמקבלים ממנו נתונים (RX / notify).</p>
+    <div id="gatt"><p class="note">לא מחובר.</p></div>
+  </div>
+
+  <div class="card">
+    <h2>שליחה ידנית</h2>
+    <div class="row">
+      <input class="hex" id="manualHex" placeholder="55 AA 03 22 01 32 02" style="flex:1">
+      <button id="btnSend">שלח</button>
+    </div>
+    <label><input type="checkbox" id="manualCks"> הוסף checksum לפי הפרופיל</label>
+  </div>
+
+  <div class="card">
+    <h2>מנתח חבילות (לגילוי הפרוטוקול)</h2>
+    <p class="note">כל סוג חבילה מוצג פעם אחת, והבייטים שהשתנו מאז הפעם הקודמת <b style="color:var(--warn)">מודגשים</b>. כך רואים איזה בייט זה סוללה ואיזה מהירות.</p>
+    <div id="sniff" style="max-height:220px;overflow:auto"></div>
+    <button id="btnSniffClear" style="margin-top:8px">נקה</button>
+  </div>
+
+  <div class="card">
+    <h2>לוג</h2>
+    <div id="log"></div>
+    <div class="row" style="margin-top:8px">
+      <button id="btnLogClear">נקה</button>
+      <button id="btnLogCopy">העתק</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ COMMANDS / PROFILE ============ -->
+<section class="tab" id="tab-cfg">
+  <div class="card">
+    <h2>פרופיל</h2>
+    <div class="row">
+      <select id="presetSel" style="flex:1"></select>
+      <button id="btnLoadPreset">טען</button>
+    </div>
+    <p class="note" id="presetNote"></p>
+  </div>
+
+  <div class="card">
+    <h2>ערוצים ו-Checksum</h2>
+    <label>UUID של שירות</label><input class="hex" id="cSvc" style="width:100%">
+    <label>UUID לכתיבה (TX)</label><input class="hex" id="cTx" style="width:100%">
+    <label>UUID לקבלה (RX / notify)</label><input class="hex" id="cRx" style="width:100%">
+    <label>שיטת Checksum</label>
+    <select id="cCks" style="width:100%">
+      <option value="none">ללא</option>
+      <option value="ninebot">Ninebot/Xiaomi (55AA, ~sum16 LE)</option>
+      <option value="xor8">XOR של כל הבייטים</option>
+      <option value="sum8">סכום 8 ביט</option>
+      <option value="crc16modbus">CRC16 Modbus (LE)</option>
+    </select>
+    <label>בייטים שמדלגים עליהם בחישוב ה-checksum (מההתחלה)</label>
+    <input id="cCksSkip" type="number" min="0" value="0" style="width:100%">
+    <label>UUIDs נוספים לגילוי (מופרדים בפסיק) — חובה ב-Web Bluetooth לשירות לא מוכר</label>
+    <input class="hex" id="cExtra" style="width:100%" placeholder="0000ffe0-0000-1000-8000-00805f9b34fb, fff0">
+  </div>
+
+  <div class="card">
+    <h2>פקודות לכפתורים (HEX, בלי checksum)</h2>
+    <div id="actList"></div>
+  </div>
+
+  <div class="card">
+    <h2>ריענון נתונים</h2>
+    <label>פקודות בקשה (שורה לכל פקודה, HEX). ריק = רק האזנה ל-notify</label>
+    <textarea id="cPoll" rows="4" style="width:100%"></textarea>
+    <label>מרווח בין פקודות (ms)</label>
+    <input id="cPollMs" type="number" value="300" style="width:100%">
+  </div>
+
+  <div class="card">
+    <h2>פענוח נתונים</h2>
+    <p class="note">לכל ערך: תחילית לזיהוי החבילה (?? = כל בייט), מיקום הבייט (מ-0), אורך, סדר בייטים, ומקדם. לדוגמה מהירות במטר/שעה × 0.001 = קמ"ש.</p>
+    <div id="parseList"></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button class="pri" id="btnSave">שמור</button>
+      <button id="btnExport">ייצוא JSON</button>
+      <button id="btnImport">ייבוא JSON</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HELP ============ -->
+<section class="tab" id="tab-help">
+  <div class="card">
+    <h2>איך גורמים לזה לעבוד עם הקורקינט שלך</h2>
+    <div class="note">
+      <p><b>1. התחברות.</b> לחץ "התחבר" ובחר את הקורקינט ברשימה. סגור קודם את האפליקציה הרשמית — רוב הקורקינטים מקבלים רק חיבור אחד בכל פעם.</p>
+      <p><b>2. מציאת הערוצים.</b> בטאב "סורק" יופיעו השירותים. ברוב הקורקינטים הסיניים זה אחד מאלה:
+        <br>• Nordic UART: <code>6e400001-…</code> (כתיבה ב-<code>6e400002</code>, קבלה ב-<code>6e400003</code>)
+        <br>• <code>ffe0</code> עם מאפיין <code>ffe1</code>
+        <br>• <code>fff0</code> עם <code>fff1/fff2</code>
+        <br>לחץ "notify" על כל מאפיין שאפשר, ותראה אם מגיעות חבילות בלוג.</p>
+      <p><b>3. גילוי הפקודות (החלק החשוב).</b> הדרך הכי אמינה היא להקליט מה האפליקציה הרשמית שולחת:
+        <br>• באנדרואיד: הגדרות → אפשרויות מפתחים → <b>"Enable Bluetooth HCI snoop log"</b>.
+        <br>• כבה והדלק בלוטוס, פתח את האפליקציה הרשמית ולחץ על כל כפתור פעם אחת (אורות, מצבים, התנעה בדחיפה…) — רשום את הסדר.
+        <br>• הוצא את הלוג (<code>adb bugreport</code>) ופתח את <code>btsnoop_hci.log</code> ב-<b>Wireshark</b>. סנן לפי <code>btatt.opcode == 0x52 || btatt.opcode == 0x12</code> כדי לראות את מה שנכתב.
+        <br>• העתק את ה-HEX של כל פקודה לטאב "פקודות".</p>
+      <p><b>4. נתוני סוללה ומהירות.</b> השתמש ב"מנתח חבילות": סע לאט / האט וראה איזה בייט משתנה. הגדר אותו בטאב "פענוח נתונים".</p>
+      <p><b>5. שמור וייצא</b> את הפרופיל, ואם תרצה — שלח לי את ה-JSON או לוג מהסורק ואעזור לפענח.</p>
+    </div>
+  </div>
+  <div class="card warnbox">
+    ⚠️ שימוש באחריותך. שינוי הגדרות עלול להשפיע על בטיחות ועל אחריות היצרן. ביטול "התנעה בדחיפה" אומר שהקורקינט יכול לזנק ממקום — החזק חזק. לפי החוק בישראל מהירות קורקינט חשמלי מוגבלת ל-25 קמ"ש.
+  </div>
+</section>
+</main>
+
+<nav>
+  <button data-tab="dash" class="act">🛴<br>לוח</button>
+  <button data-tab="explore">🔍<br>סורק</button>
+  <button data-tab="cfg">⚙️<br>פקודות</button>
+  <button data-tab="help">❓<br>עזרה</button>
+</nav>
+<div class="toast" id="toast"></div>
+<input type="file" id="fileIn" accept="application/json" hidden>
+
+<script>
+"use strict";
+/* ---------------- helpers ---------------- */
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const hex2bytes = h => {
+  const c = (h||"").replace(/0x/gi,"").replace(/[^0-9a-f]/gi,"");
+  if (c.length % 2) throw new Error("HEX באורך אי-זוגי: " + h);
+  const out = new Uint8Array(c.length/2);
+  for (let i=0;i<out.length;i++) out[i] = parseInt(c.substr(i*2,2),16);
+  return out;
+};
+const bytes2hex = b => [...b].map(x=>x.toString(16).padStart(2,"0").toUpperCase()).join(" ");
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove("show"),2200); }
+function log(msg, cls="in"){
+  const el=$("#log"), d=document.createElement("div");
+  d.className=cls; d.textContent=new Date().toLocaleTimeString("he-IL",{hour12:false})+"  "+msg;
+  el.appendChild(d); while(el.childElementCount>500) el.firstChild.remove(); el.scrollTop=el.scrollHeight;
+}
+function normUuid(u){
+  u=(u||"").trim().toLowerCase();
+  if(!u) return null;
+  if(/^(0x)?[0-9a-f]{4}$/.test(u)) return parseInt(u.replace("0x",""),16);
+  if(/^[0-9a-f]{8}$/.test(u)) return u+"-0000-1000-8000-00805f9b34fb";
+  return u;
+}
+
+/* ---------------- checksums ---------------- */
+const CKS = {
+  none: () => [],
+  ninebot: b => { let s=0; for (const x of b) s+=x; s=(s^0xFFFF)&0xFFFF; return [s&0xFF, s>>8]; },
+  xor8: b => { let s=0; for (const x of b) s^=x; return [s]; },
+  sum8: b => { let s=0; for (const x of b) s+=x; return [s&0xFF]; },
+  crc16modbus: b => { let c=0xFFFF; for(const x of b){ c^=x; for(let i=0;i<8;i++) c=(c&1)?(c>>1)^0xA001:c>>1; } return [c&0xFF,c>>8]; }
+};
+function buildPacket(hex, withCks=true){
+  const b = hex2bytes(hex);
+  if(!withCks || cfg.cks==="none") return b;
+  const skip = +cfg.cksSkip||0;
+  const c = CKS[cfg.cks](b.slice(skip));
+  const out = new Uint8Array(b.length+c.length); out.set(b); out.set(c,b.length); return out;
+}
+
+/* ---------------- profiles ---------------- */
+const ACTIONS = {
+  mode1:"מצב Eco", mode2:"מצב Drive", mode3:"מצב Sport",
+  lock:"נעילה", unlock:"שחרור", lightOn:"אור דלוק", lightOff:"אור כבוי",
+  kickOff:"ביטול התנעה בדחיפה", kickOn:"הפעלת התנעה בדחיפה",
+  cruiseOn:"שיוט פעיל", cruiseOff:"שיוט כבוי", powerOff:"כיבוי"
+};
+const FIELDS = { battery:"סוללה %", speed:"מהירות", voltage:"מתח", odo:"ק\"מ כולל", temp:"טמפרטורה" };
+const NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const PRESETS = {
+  custom: {
+    name:"מותאם אישית (ריק)",
+    note:"פרופיל ריק. מתאים לגילוי פרוטוקול של קורקינט Rider: התחבר, מצא את הערוצים בטאב סורק, ומלא כאן את הפקודות.",
+    svc:NUS, tx:"6e400002-b5a3-f393-e0a9-e50e24dcca9e", rx:"6e400003-b5a3-f393-e0a9-e50e24dcca9e",
+    cks:"none", cksSkip:0, extra:"", actions:{}, poll:"", pollMs:300, parse:{}
+  },
+  ninebot: {
+    name:"Ninebot/Xiaomi – פרוטוקול 55AA ישן (לא מוצפן)",
+    note:"עובד רק עם קורקינטים שמשתמשים בפרוטוקול 55AA הישן (הרבה דגמים סיניים זולים שהם 'שיבוט' של M365). קושחות חדשות של שיאומי/נינבוט מוצפנות ולא יעבדו. פקודות מצבים והתנעה בדחיפה משתנות בין דגמים – מלא לפי הסורק.",
+    svc:NUS, tx:"6e400002-b5a3-f393-e0a9-e50e24dcca9e", rx:"6e400003-b5a3-f393-e0a9-e50e24dcca9e",
+    cks:"ninebot", cksSkip:2, extra:"",
+    actions:{
+      lock:"55 AA 04 20 03 70 01 00", unlock:"55 AA 04 20 03 71 01 00",
+      lightOn:"55 AA 04 20 03 7D 02 00", lightOff:"55 AA 04 20 03 7D 00 00",
+      cruiseOn:"55 AA 04 20 03 7C 01 00", cruiseOff:"55 AA 04 20 03 7C 00 00",
+      powerOff:"55 AA 04 20 03 79 01 00"
+    },
+    poll:"55 AA 03 22 01 32 02\n55 AA 03 22 01 34 02\n55 AA 03 20 01 B5 02\n55 AA 03 20 01 29 04\n55 AA 03 20 01 3E 02",
+    pollMs:250,
+    parse:{
+      battery:{match:"55 AA ?? 25 01 32", off:6, len:2, le:true, signed:false, scale:1},
+      voltage:{match:"55 AA ?? 25 01 34", off:6, len:2, le:true, signed:false, scale:0.01},
+      speed:  {match:"55 AA ?? 23 01 B5", off:6, len:2, le:true, signed:true,  scale:0.001},
+      odo:    {match:"55 AA ?? 23 01 29", off:6, len:4, le:true, signed:false, scale:0.001},
+      temp:   {match:"55 AA ?? 23 01 3E", off:6, len:2, le:true, signed:true,  scale:0.1}
+    }
+  }
+};
+let cfg = JSON.parse(localStorage.getItem("scooterCfg")||"null") || structuredClone(PRESETS.custom);
+
+/* ---------------- config UI ---------------- */
+function renderCfg(){
+  $("#cSvc").value=cfg.svc||""; $("#cTx").value=cfg.tx||""; $("#cRx").value=cfg.rx||"";
+  $("#cCks").value=cfg.cks||"none"; $("#cCksSkip").value=cfg.cksSkip||0; $("#cExtra").value=cfg.extra||"";
+  $("#cPoll").value=cfg.poll||""; $("#cPollMs").value=cfg.pollMs||300;
+  $("#actList").innerHTML = Object.entries(ACTIONS).map(([k,n])=>
+    `<div class="act-row"><label>${n}</label><input class="hex" data-a="${k}" value="${(cfg.actions||{})[k]||""}" placeholder="—"></div>`).join("");
+  $("#parseList").innerHTML = Object.entries(FIELDS).map(([k,n])=>{
+    const p=(cfg.parse||{})[k]||{};
+    return `<div class="svc" data-f="${k}"><b>${n}</b>
+      <div class="row"><input class="hex" data-k="match" placeholder="תחילית: 55 AA ?? 25" value="${p.match||""}" style="flex:1"></div>
+      <div class="row">
+        <label>מיקום<input data-k="off" type="number" value="${p.off??""}" style="width:64px"></label>
+        <label>אורך<select data-k="len">${[1,2,4].map(n=>`<option ${p.len==n?"selected":""}>${n}</option>`).join("")}</select></label>
+        <label><input type="checkbox" data-k="le" ${p.le!==false?"checked":""}> LE</label>
+        <label><input type="checkbox" data-k="signed" ${p.signed?"checked":""}> signed</label>
+        <label>מקדם<input data-k="scale" type="number" step="any" value="${p.scale??1}" style="width:80px"></label>
+      </div></div>`;}).join("");
+}
+function readCfg(){
+  cfg.svc=$("#cSvc").value.trim(); cfg.tx=$("#cTx").value.trim(); cfg.rx=$("#cRx").value.trim();
+  cfg.cks=$("#cCks").value; cfg.cksSkip=+$("#cCksSkip").value||0; cfg.extra=$("#cExtra").value;
+  cfg.poll=$("#cPoll").value; cfg.pollMs=+$("#cPollMs").value||300;
+  cfg.actions={}; $$("#actList input").forEach(i=>{ if(i.value.trim()) cfg.actions[i.dataset.a]=i.value.trim(); });
+  cfg.parse={};
+  $$("#parseList [data-f]").forEach(d=>{
+    const g=k=>d.querySelector(`[data-k=${k}]`);
+    if(!g("match").value.trim() && g("off").value==="") return;
+    cfg.parse[d.dataset.f]={match:g("match").value.trim(), off:+g("off").value||0, len:+g("len").value,
+      le:g("le").checked, signed:g("signed").checked, scale:parseFloat(g("scale").value)||1};
+  });
+}
+function saveCfg(){ readCfg(); localStorage.setItem("scooterCfg",JSON.stringify(cfg)); toast("נשמר"); }
+
+$("#presetSel").innerHTML = Object.entries(PRESETS).map(([k,p])=>`<option value="${k}">${p.name}</option>`).join("");
+const showNote=()=>$("#presetNote").textContent=PRESETS[$("#presetSel").value].note;
+$("#presetSel").onchange=showNote; showNote();
+$("#btnLoadPreset").onclick=()=>{ cfg=structuredClone(PRESETS[$("#presetSel").value]); renderCfg(); saveCfg(); };
+$("#btnSave").onclick=saveCfg;
+$("#btnExport").onclick=()=>{
+  readCfg(); const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)],{type:"application/json"}));
+  a.download="scooter-profile.json"; a.click();
+};
+$("#btnImport").onclick=()=>$("#fileIn").click();
+$("#fileIn").onchange=async e=>{
+  try{ cfg=JSON.parse(await e.target.files[0].text()); renderCfg(); saveCfg(); }catch(err){ toast("קובץ לא תקין"); }
+};
+renderCfg();
+
+/* ---------------- tabs ---------------- */
+$$("nav button").forEach(b=>b.onclick=()=>{
+  $$("nav button").forEach(x=>x.classList.toggle("act",x===b));
+  $$(".tab").forEach(t=>t.classList.toggle("act",t.id==="tab-"+b.dataset.tab));
+});
+
+/* ---------------- BLE ---------------- */
+let device=null, server=null, txChar=null, rxChar=null, polling=false;
+const COMMON_SVCS = [NUS,0xffe0,0xfff0,0xffb0,0xffd0,0xff00,0xfee7,0xfe95,0xae00,0x180a,0x180f,0x1800,0x1801,
+  "0000fee9-0000-1000-8000-00805f9b34fb","0000ae30-0000-1000-8000-00805f9b34fb"];
+if(!navigator.bluetooth){ $("#noBt").style.display="block"; }
+
+function setConnected(on){
+  $("#dot").classList.toggle("on",on);
+  $("#devName").textContent = on ? (device.name||"מחובר") : "לא מחובר";
+  $("#btnConnect").textContent = on ? "נתק" : "התחבר";
+  $("#btnConnect").classList.toggle("pri",!on);
+  if(!on){ polling=false; updatePollBtn(); }
+}
+
+$("#btnConnect").onclick=async()=>{
+  if(device?.gatt?.connected){ device.gatt.disconnect(); return; }
+  if(!navigator.bluetooth){ toast("אין תמיכה ב-Web Bluetooth"); return; }
+  readCfg();
+  const extra=(cfg.extra||"").split(",").map(normUuid).filter(Boolean);
+  const opt=[...new Set([...COMMON_SVCS, normUuid(cfg.svc), ...extra].filter(Boolean))];
+  try{
+    device = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:opt});
+    device.addEventListener("gattserverdisconnected",()=>{ log("נותק","er"); setConnected(false); });
+    log("מתחבר ל-"+(device.name||device.id)+"…");
+    server = await device.gatt.connect();
+    setConnected(true); log("מחובר","rx");
+    await discover();
+    await bindProfileChars();
+  }catch(e){ log("שגיאה: "+e.message,"er"); toast(e.message); }
+};
+
+async function discover(){
+  const box=$("#gatt"); box.innerHTML="";
+  let svcs=[];
+  try{ svcs=await server.getPrimaryServices(); }catch(e){ log("לא נמצאו שירותים מוכרים. הוסף UUID בטאב פקודות → UUIDs נוספים.","er"); }
+  for(const s of svcs){
+    const d=document.createElement("div"); d.className="svc";
+    d.innerHTML=`<div><b>שירות</b></div><div class="u">${s.uuid}</div>`;
+    let chars=[]; try{ chars=await s.getCharacteristics(); }catch{}
+    for(const c of chars){
+      const p=c.properties, props=Object.keys(Object.getPrototypeOf(p)).filter(k=>p[k]===true);
+      const props2=["read","write","writeWithoutResponse","notify","indicate"].filter(k=>p[k]);
+      const cd=document.createElement("div"); cd.className="chr";
+      cd.innerHTML=`<div class="u">${c.uuid}</div><div class="p">${(props.length?props:props2).join(" · ")}</div><div class="row"></div>`;
+      const r=cd.querySelector(".row");
+      const mk=(t,f)=>{const b=document.createElement("button"); b.textContent=t; b.onclick=f; r.appendChild(b);};
+      if(p.read) mk("read",async()=>{ try{ const v=await c.readValue(); log(`READ ${short(c.uuid)}: ${bytes2hex(new Uint8Array(v.buffer))}  "${ascii(v)}"`,"rx"); }catch(e){log(e.message,"er");} });
+      if(p.notify||p.indicate) mk("notify",async()=>{ try{ await listen(c); }catch(e){log(e.message,"er");} });
+      if(p.write||p.writeWithoutResponse) mk("TX ←",()=>{ cfg.svc=s.uuid; cfg.tx=c.uuid; txChar=c; renderCfg(); saveCfg(); log("TX נבחר: "+c.uuid); });
+      if(p.notify||p.indicate) mk("RX →",async()=>{ cfg.svc=s.uuid; cfg.rx=c.uuid; renderCfg(); saveCfg(); await listen(c); rxChar=c; log("RX נבחר: "+c.uuid); });
+      d.appendChild(cd);
+    }
+    box.appendChild(d);
+  }
+  if(!svcs.length) box.innerHTML='<p class="note">לא נמצאו שירותים נגישים.</p>';
+  // Standard battery service bonus
+  try{ const bs=await server.getPrimaryService(0x180f); const bl=await bs.getCharacteristic(0x2a19);
+       const v=await bl.readValue(); showVal("battery",v.getUint8(0)); }catch{}
+}
+const short=u=>u.length>8?u.slice(4,8):u;
+const ascii=v=>[...new Uint8Array(v.buffer)].map(x=>x>=32&&x<127?String.fromCharCode(x):".").join("");
+
+const listening=new Set();
+async function listen(c){
+  if(listening.has(c.uuid)) return;
+  await c.startNotifications(); listening.add(c.uuid);
+  c.addEventListener("characteristicvaluechanged",e=>onData(c.uuid,new Uint8Array(e.target.value.buffer.slice(0))));
+  log("מאזין ל-"+c.uuid);
+}
+
+async function bindProfileChars(){
+  txChar=rxChar=null;
+  try{
+    const s=await server.getPrimaryService(normUuid(cfg.svc));
+    if(cfg.tx) txChar=await s.getCharacteristic(normUuid(cfg.tx));
+    if(cfg.rx){ rxChar=await s.getCharacteristic(normUuid(cfg.rx)); await listen(rxChar); }
+    log("ערוצי הפרופיל מוכנים","rx");
+  }catch(e){ log("ערוצי הפרופיל לא נמצאו ("+e.message+"). בחר TX/RX בטאב סורק.","er"); }
+}
+
+async function writeBytes(b){
+  if(!txChar) throw new Error("לא נבחר ערוץ TX");
+  for(let i=0;i<b.length;i+=20){
+    const chunk=b.slice(i,i+20);
+    if(txChar.properties.writeWithoutResponse && txChar.writeValueWithoutResponse) await txChar.writeValueWithoutResponse(chunk);
+    else await txChar.writeValue(chunk);
+  }
+  log("TX "+bytes2hex(b),"tx");
+}
+
+/* ---------------- RX: stream buffer, sniffer, parse ---------------- */
+let rxBuf=new Uint8Array(0);
+function onData(uuid,b){
+  log(`RX ${short(uuid)}: ${bytes2hex(b)}`,"rx");
+  // re-assemble 55AA framed packets that span notifications
+  if(cfg.cks==="ninebot"){
+    const n=new Uint8Array(rxBuf.length+b.length); n.set(rxBuf); n.set(b,rxBuf.length); rxBuf=n;
+    while(rxBuf.length>=4){
+      let i=0; while(i<rxBuf.length-1 && !(rxBuf[i]===0x55&&rxBuf[i+1]===0xAA)) i++;
+      rxBuf=rxBuf.slice(i); if(rxBuf.length<4) break;
+      // 55 AA LEN ADDR CMD ARG DATA... CK CK   (LEN = DATA length + 2)  => total = LEN + 6
+      const need=rxBuf[2]+6;
+      if(rxBuf.length<need) break;
+      handlePacket(rxBuf.slice(0,need)); rxBuf=rxBuf.slice(need);
+    }
+  } else handlePacket(b);
+}
+function matchPrefix(b,pat){
+  const parts=(pat||"").trim().split(/\s+/).filter(Boolean);
+  if(!parts.length) return true;
+  if(b.length<parts.length) return false;
+  return parts.every((p,i)=>p==="??"||parseInt(p,16)===b[i]);
+}
+function readNum(b,off,len,le,signed){
+  if(off+len>b.length) return null;
+  let v=0;
+  for(let i=0;i<len;i++){ const byte=b[off+(le?len-1-i:i)]; v=v*256+byte; }
+  if(signed){ const max=2**(8*len); if(v>=max/2) v-=max; }
+  return v;
+}
+function handlePacket(b){
+  sniff(b);
+  for(const [k,p] of Object.entries(cfg.parse||{})){
+    if(!matchPrefix(b,p.match)) continue;
+    const v=readNum(b,p.off,p.len,p.le,p.signed);
+    if(v!==null) showVal(k,v*p.scale);
+  }
+}
+function showVal(k,v){
+  const f={speed:"#sSpeed",voltage:"#sVolt",odo:"#sOdo",temp:"#sTemp"}[k];
+  if(k==="battery"){ const pct=Math.max(0,Math.min(100,Math.round(v)));
+    $("#batBar").style.width=pct+"%"; $("#batTxt").textContent=pct+"%";
+    $("#batBar").style.background=pct<15?"var(--bad)":pct<35?"var(--warn)":"var(--acc)"; return; }
+  if(f) $(f).textContent = k==="odo" ? v.toFixed(1) : (Math.abs(v)<100? v.toFixed(1): Math.round(v));
+}
+const sniffMap=new Map();
+function sniff(b){
+  const key=b.length+":"+bytes2hex(b.slice(0,Math.min(6,b.length)));
+  const prev=sniffMap.get(key);
+  sniffMap.set(key,b);
+  const html=[...b].map((x,i)=>{ const h=x.toString(16).padStart(2,"0").toUpperCase();
+    return prev&&prev[i]!==x?`<b>${h}</b>`:h; }).join(" ");
+  let el=document.querySelector(`#sniff [data-k="${CSS.escape(key)}"]`);
+  if(!el){ el=document.createElement("div"); el.className="pk"; el.dataset.k=key; $("#sniff").appendChild(el); }
+  el.innerHTML=`[${b.length}] `+html;
+}
+$("#btnSniffClear").onclick=()=>{ sniffMap.clear(); $("#sniff").innerHTML=""; };
+$("#btnLogClear").onclick=()=>$("#log").innerHTML="";
+$("#btnLogCopy").onclick=()=>navigator.clipboard.writeText($("#log").innerText).then(()=>toast("הועתק"));
+
+/* ---------------- actions ---------------- */
+async function runAction(k){
+  const h=(cfg.actions||{})[k];
+  if(!h){ toast(`אין פקודה ל"${ACTIONS[k]}" – הגדר בטאב פקודות`); return; }
+  if(k==="kickOff" && !confirm("ביטול התנעה בדחיפה: הקורקינט יזנק ברגע שתלחץ על הגז. להמשיך?")) return;
+  try{ await writeBytes(buildPacket(h)); toast(ACTIONS[k]+" ✓");
+       if(k.startsWith("mode")) $$("#modeBtns button").forEach(b=>b.classList.toggle("sel",b.dataset.act===k));
+  }catch(e){ log(e.message,"er"); toast(e.message); }
+}
+$$("[data-act]").forEach(b=>b.onclick=()=>runAction(b.dataset.act));
+$("#btnSend").onclick=async()=>{
+  try{ await writeBytes(buildPacket($("#manualHex").value,$("#manualCks").checked)); }
+  catch(e){ log(e.message,"er"); toast(e.message); }
+};
+
+/* ---------------- polling ---------------- */
+function updatePollBtn(){ $("#btnPoll").textContent = polling?"⏸ עצור ריענון":"▶ התחל ריענון נתונים"; }
+$("#btnPoll").onclick=async()=>{
+  if(polling){ polling=false; updatePollBtn(); return; }
+  if(!device?.gatt?.connected){ toast("לא מחובר"); return; }
+  const cmds=(cfg.poll||"").split("\n").map(s=>s.trim()).filter(Boolean);
+  if(!cmds.length){ $("#pollState").textContent="אין פקודות בקשה – מאזין בלבד"; return; }
+  polling=true; updatePollBtn();
+  while(polling && device?.gatt?.connected){
+    for(const c of cmds){ if(!polling) break;
+      try{ await writeBytes(buildPacket(c)); }catch(e){ log(e.message,"er"); polling=false; break; }
+      await sleep(cfg.pollMs||300);
+    }
+  }
+  updatePollBtn();
+};
+
+/* ---------------- PWA: install as app ---------------- */
+const manifest={name:"Scooter BLE",short_name:"Scooter",start_url:".",display:"standalone",background_color:"#0f1115",theme_color:"#0f1115",
+  icons:[{src:"data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="#0f1115"/><text x="50" y="68" font-size="60" text-anchor="middle">🛴</text></svg>'),sizes:"any",type:"image/svg+xml"}]};
+const ml=document.createElement("link"); ml.rel="manifest";
+ml.href=URL.createObjectURL(new Blob([JSON.stringify(manifest)],{type:"application/json"})); document.head.appendChild(ml);
+</script>
+</body>
+</html>
