@@ -85,6 +85,8 @@
       <div class="stat"><div class="v" id="sVolt">--</div><div class="l">מתח (V)</div></div>
       <div class="stat"><div class="v" id="sOdo">--</div><div class="l">ק"מ כולל</div></div>
       <div class="stat"><div class="v" id="sTemp">--</div><div class="l">טמפ' (°C)</div></div>
+      <div class="stat"><div class="v" id="sPower">--</div><div class="l">הספק (W)</div></div>
+      <div class="stat"><div class="v" id="sLimit">--</div><div class="l">מהירות מרבית במצב (קמ"ש)</div></div>
     </div>
     <div class="row" style="margin-top:10px">
       <button id="btnPoll">▶ התחל ריענון נתונים</button>
@@ -317,7 +319,7 @@ const ACTIONS = {
   kickOff:"ביטול התנעה בדחיפה", kickOn:"הפעלת התנעה בדחיפה",
   cruiseOn:"שיוט פעיל", cruiseOff:"שיוט כבוי", powerOff:"כיבוי"
 };
-const FIELDS = { battery:"סוללה %", speed:"מהירות", voltage:"מתח", odo:"ק\"מ כולל", temp:"טמפרטורה" };
+const FIELDS = { battery:"סוללה %", speed:"מהירות", voltage:"מתח", odo:"ק\"מ כולל", temp:"טמפרטורה", power:"הספק", limit:"מהירות מרבית", gear:"מצב נסיעה" };
 const NUS = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const PRESETS = {
   custom: {
@@ -328,7 +330,7 @@ const PRESETS = {
   },
   kukirin: {
     name:"KuKirin G2 / Rider G2 (FFF0, AA…BB)",
-    ver:2,
+    ver:3,
     note:"פרוטוקול KuKirin: מסגרת AA + פקודה + XOR + BB, ופקודות טקסט (+CRZE וכו'). מבוסס על פענוח קהילתי של דגמי KuKirin אחרים – ייתכן שחלק מהפקודות שונות ב-G2. פקודות המצבים (AA 03 04 01 88 0X 00) ונעילה (+LOCK=1) ניסיוניות – נלקחו מדגם KuKirin אחר ולא אומתו על G2.",
     svc:"fff0", tx:"fff1", rx:"fff2", cks:"xor8", cksSkip:0, suffix:"BB",
     extra:"fff0", init:"txt:GETDEVID\ntxt:+VER?",
@@ -342,9 +344,12 @@ const PRESETS = {
     poll:"", pollMs:300,
     parse:{
       battery:[{match:"", size:20, off:18, len:1, le:true, signed:false, scale:1},{match:"AA A1", off:3, len:1, le:false, signed:false, scale:1},{match:"AA F1", off:2, len:1, le:false, signed:false, scale:1}],
-      speed:[{match:"AA A1", off:4, len:2, le:false, signed:false, scale:1},{match:"AA F1", off:3, len:1, le:false, signed:false, scale:1}],
+      speed:[{match:"", size:20, off:6, len:2, le:true, signed:false, scale:0.01},{match:"AA A1", off:4, len:2, le:false, signed:false, scale:1},{match:"AA F1", off:3, len:1, le:false, signed:false, scale:1}],
       odo:[{match:"AA A2", off:5, len:3, le:false, signed:false, scale:1}],
-      voltage:[{match:"", size:20, off:8, len:2, le:true, signed:false, scale:0.01}]
+      voltage:[{match:"", size:20, off:8, len:2, le:true, signed:false, scale:0.01}],
+      limit:[{match:"", size:20, off:0, len:1, le:true, signed:false, scale:1}],
+      gear:[{match:"", size:20, off:5, len:1, le:true, signed:false, scale:1}],
+      power:[{match:"", size:11, off:8, len:2, le:true, signed:false, scale:1}]
     }
   },
   ninebot: {
@@ -580,7 +585,8 @@ function handlePacket(b){
   }
 }
 function showVal(k,v){
-  const f={speed:"#sSpeed",voltage:"#sVolt",odo:"#sOdo",temp:"#sTemp"}[k];
+  if(k==="gear"){ $$("#modeBtns button").forEach(b=>b.classList.toggle("sel",b.dataset.act==="mode"+Math.round(v))); return; }
+  const f={speed:"#sSpeed",voltage:"#sVolt",odo:"#sOdo",temp:"#sTemp",power:"#sPower",limit:"#sLimit"}[k];
   if(k==="battery"){ const pct=Math.max(0,Math.min(100,Math.round(v)));
     $("#batBar").style.width=pct+"%"; $("#batTxt").textContent=pct+"%";
     $("#batBar").style.background=pct<15?"var(--bad)":pct<35?"var(--warn)":"var(--acc)"; return; }
