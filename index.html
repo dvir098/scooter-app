@@ -187,6 +187,10 @@
       <option value="sum8">סכום 8 ביט</option>
       <option value="crc16modbus">CRC16 Modbus (LE)</option>
     </select>
+    <label>סיומת קבועה אחרי ה-checksum (HEX, למשל BB)</label>
+    <input class="hex" id="cSuffix" style="width:100%">
+    <label>פקודות אתחול אחרי חיבור (שורה לכל פקודה)</label>
+    <textarea id="cInit" rows="2" style="width:100%"></textarea>
     <label>בייטים שמדלגים עליהם בחישוב ה-checksum (מההתחלה)</label>
     <input id="cCksSkip" type="number" min="0" value="0" style="width:100%">
     <label>UUIDs נוספים לגילוי (מופרדים בפסיק) — חובה ב-Web Bluetooth לשירות לא מוכר</label>
@@ -194,7 +198,7 @@
   </div>
 
   <div class="card">
-    <h2>פקודות לכפתורים (HEX, בלי checksum)</h2>
+    <h2>פקודות לכפתורים (HEX בלי checksum, או txt:טקסט)</h2>
     <div id="actList"></div>
   </div>
 
@@ -293,7 +297,13 @@ const CKS = {
   crc16modbus: b => { let c=0xFFFF; for(const x of b){ c^=x; for(let i=0;i<8;i++) c=(c&1)?(c>>1)^0xA001:c>>1; } return [c&0xFF,c>>8]; }
 };
 function buildPacket(hex, withCks=true){
-  const b = hex2bytes(hex);
+  hex=(hex||"").trim();
+  if(/^txt:/i.test(hex)) return new TextEncoder().encode(hex.slice(4));
+  const b0 = hex2bytes(hex), suf = withCks&&cfg.suffix ? hex2bytes(cfg.suffix) : new Uint8Array(0);
+  const b = buildCore(b0, withCks);
+  const out=new Uint8Array(b.length+suf.length); out.set(b); out.set(suf,b.length); return out;
+}
+function buildCore(b, withCks){
   if(!withCks || cfg.cks==="none") return b;
   const skip = +cfg.cksSkip||0;
   const c = CKS[cfg.cks](b.slice(skip));
@@ -315,6 +325,24 @@ const PRESETS = {
     note:"פרופיל ריק. מתאים לגילוי פרוטוקול של קורקינט Rider: התחבר, מצא את הערוצים בטאב סורק, ומלא כאן את הפקודות.",
     svc:NUS, tx:"6e400002-b5a3-f393-e0a9-e50e24dcca9e", rx:"6e400003-b5a3-f393-e0a9-e50e24dcca9e",
     cks:"none", cksSkip:0, extra:"", actions:{}, poll:"", pollMs:300, parse:{}
+  },
+  kukirin: {
+    name:"KuKirin G2 / Rider G2 (FFF0, AA…BB)",
+    note:"פרוטוקול KuKirin: מסגרת AA + פקודה + XOR + BB, ופקודות טקסט (+CRZE וכו'). מבוסס על פענוח קהילתי של דגמי KuKirin אחרים – ייתכן שחלק מהפקודות שונות ב-G2. מצבי נסיעה ונעילה עדיין לא ידועים ל-G2.",
+    svc:"fff0", tx:"fff1", rx:"fff2", cks:"xor8", cksSkip:0, suffix:"BB",
+    extra:"fff0", init:"txt:GETDEVID\ntxt:+VER?",
+    actions:{
+      lightOn:"AA 07 06 01", lightOff:"AA 07 06 00",
+      kickOff:"AA 12 06 01", kickOn:"AA 12 06 00",
+      cruiseOn:"txt:+CRZE=1", cruiseOff:"txt:+CRZE=0",
+      unlock:"txt:+LOCK=0"
+    },
+    poll:"", pollMs:300,
+    parse:{
+      battery:[{match:"AA A1", off:3, len:1, le:false, signed:false, scale:1},{match:"AA F1", off:2, len:1, le:false, signed:false, scale:1}],
+      speed:[{match:"AA A1", off:4, len:2, le:false, signed:false, scale:1},{match:"AA F1", off:3, len:1, le:false, signed:false, scale:1}],
+      odo:[{match:"AA A2", off:5, len:3, le:false, signed:false, scale:1}]
+    }
   },
   ninebot: {
     name:"Ninebot/Xiaomi – פרוטוקול 55AA ישן (לא מוצפן)",
@@ -338,22 +366,22 @@ const PRESETS = {
     }
   }
 };
-let cfg = JSON.parse(localStorage.getItem("scooterCfg")||"null") || structuredClone(PRESETS.custom);
+let cfg = JSON.parse(localStorage.getItem("scooterCfg")||"null") || structuredClone(PRESETS.kukirin);
 
 /* ---------------- config UI ---------------- */
 function renderCfg(){
   $("#cSvc").value=cfg.svc||""; $("#cTx").value=cfg.tx||""; $("#cRx").value=cfg.rx||"";
   $("#cCks").value=cfg.cks||"none"; $("#cCksSkip").value=cfg.cksSkip||0; $("#cExtra").value=cfg.extra||"";
-  $("#cPoll").value=cfg.poll||""; $("#cPollMs").value=cfg.pollMs||300;
+  $("#cPoll").value=cfg.poll||""; $("#cSuffix").value=cfg.suffix||""; $("#cInit").value=cfg.init||""; $("#cPollMs").value=cfg.pollMs||300;
   $("#actList").innerHTML = Object.entries(ACTIONS).map(([k,n])=>
     `<div class="act-row"><label>${n}</label><input class="hex" data-a="${k}" value="${(cfg.actions||{})[k]||""}" placeholder="—"></div>`).join("");
   $("#parseList").innerHTML = Object.entries(FIELDS).map(([k,n])=>{
-    const p=(cfg.parse||{})[k]||{};
+    const p=[].concat((cfg.parse||{})[k]||{})[0];
     return `<div class="svc" data-f="${k}"><b>${n}</b>
       <div class="row"><input class="hex" data-k="match" placeholder="תחילית: 55 AA ?? 25" value="${p.match||""}" style="flex:1"></div>
       <div class="row">
         <label>מיקום<input data-k="off" type="number" value="${p.off??""}" style="width:64px"></label>
-        <label>אורך<select data-k="len">${[1,2,4].map(n=>`<option ${p.len==n?"selected":""}>${n}</option>`).join("")}</select></label>
+        <label>אורך<select data-k="len">${[1,2,3,4].map(n=>`<option ${p.len==n?"selected":""}>${n}</option>`).join("")}</select></label>
         <label><input type="checkbox" data-k="le" ${p.le!==false?"checked":""}> LE</label>
         <label><input type="checkbox" data-k="signed" ${p.signed?"checked":""}> signed</label>
         <label>מקדם<input data-k="scale" type="number" step="any" value="${p.scale??1}" style="width:80px"></label>
@@ -362,14 +390,16 @@ function renderCfg(){
 function readCfg(){
   cfg.svc=$("#cSvc").value.trim(); cfg.tx=$("#cTx").value.trim(); cfg.rx=$("#cRx").value.trim();
   cfg.cks=$("#cCks").value; cfg.cksSkip=+$("#cCksSkip").value||0; cfg.extra=$("#cExtra").value;
-  cfg.poll=$("#cPoll").value; cfg.pollMs=+$("#cPollMs").value||300;
+  cfg.poll=$("#cPoll").value; cfg.suffix=$("#cSuffix").value.trim(); cfg.init=$("#cInit").value; cfg.pollMs=+$("#cPollMs").value||300;
   cfg.actions={}; $$("#actList input").forEach(i=>{ if(i.value.trim()) cfg.actions[i.dataset.a]=i.value.trim(); });
-  cfg.parse={};
+  const oldParse=cfg.parse||{}; cfg.parse={};
   $$("#parseList [data-f]").forEach(d=>{
     const g=k=>d.querySelector(`[data-k=${k}]`);
     if(!g("match").value.trim() && g("off").value==="") return;
     cfg.parse[d.dataset.f]={match:g("match").value.trim(), off:+g("off").value||0, len:+g("len").value,
       le:g("le").checked, signed:g("signed").checked, scale:parseFloat(g("scale").value)||1};
+    const extra=[].concat(oldParse[d.dataset.f]||[]).slice(1);
+    if(extra.length) cfg.parse[d.dataset.f]=[cfg.parse[d.dataset.f],...extra];
   });
 }
 function saveCfg(){ readCfg(); localStorage.setItem("scooterCfg",JSON.stringify(cfg)); toast("נשמר"); }
@@ -424,7 +454,12 @@ $("#btnConnect").onclick=async()=>{
     server = await device.gatt.connect();
     setConnected(true); log("מחובר","rx");
     await discover();
+    const hasFFF=allChars.some(x=>x.c.uuid.startsWith("0000fff1"));
+    if(hasFFF && !/fff0/i.test(cfg.svc||"")){ cfg=structuredClone(PRESETS.kukirin); renderCfg(); saveCfg(); log("זוהה קורקינט מסוג KuKirin – נטען פרופיל מתאים","rx"); }
     await bindProfileChars();
+    for(const c of (cfg.init||"").split("\n").map(x=>x.trim()).filter(Boolean)){
+      try{ await writeBytes(buildPacket(c)); }catch(e){ log(e.message,"er"); } await sleep(300);
+    }
   }catch(e){ log("שגיאה: "+e.message,"er"); toast(e.message); }
 };
 
@@ -500,8 +535,9 @@ async function writeBytes(b){
 let rxBuf=new Uint8Array(0);
 let rxCount=0; const rxHist=[];
 function onData(uuid,b){
-  rxCount++; rxHist.push(short(uuid)+": "+bytes2hex(b)); if(rxHist.length>60) rxHist.shift();
-  log(`RX ${short(uuid)}: ${bytes2hex(b)}`,"rx");
+  const asc=[...b].map(x=>x>=32&&x<127?String.fromCharCode(x):".").join("");
+  rxCount++; rxHist.push(short(uuid)+": "+bytes2hex(b)+'  "'+asc+'"'); if(rxHist.length>60) rxHist.shift();
+  log(`RX ${short(uuid)}: ${bytes2hex(b)}  "${asc}"`,"rx");
   // re-assemble 55AA framed packets that span notifications
   if(cfg.cks==="ninebot"){
     const n=new Uint8Array(rxBuf.length+b.length); n.set(rxBuf); n.set(b,rxBuf.length); rxBuf=n;
@@ -530,7 +566,7 @@ function readNum(b,off,len,le,signed){
 }
 function handlePacket(b){
   sniff(b);
-  for(const [k,p] of Object.entries(cfg.parse||{})){
+  for(const [k,pp] of Object.entries(cfg.parse||{})) for(const p of [].concat(pp)){
     if(!matchPrefix(b,p.match)) continue;
     const v=readNum(b,p.off,p.len,p.le,p.signed);
     if(v!==null) showVal(k,v*p.scale);
@@ -576,6 +612,8 @@ $("#btnSend").onclick=async()=>{
 /* ---------------- probe & report ---------------- */
 const nbCks=b=>{ let s=0; for(const x of b) s+=x; s=(s^0xFFFF)&0xFFFF; return [s&0xFF,s>>8]; };
 const PROBES=[
+  {name:"KuKirin – GETDEVID", txt:"GETDEVID"},
+  {name:"KuKirin – +VER?", txt:"+VER?"},
   {name:"Xiaomi 55AA – סוללה", body:"55 AA 03 22 01 32 02", skip:2},
   {name:"Xiaomi 55AA – מספר סידורי", body:"55 AA 03 20 01 10 0E", skip:2},
   {name:"Ninebot 5AA5 – סוללה", body:"5A A5 01 3E 22 01 32 02", skip:2},
@@ -593,7 +631,8 @@ $("#btnProbe").onclick=async()=>{
   probeResults.push("פסיבי (1.5 שנ'): "+(rxCount-before)+" חבילות");
   for(const w of writers){
     for(const pr of PROBES){
-      const b=hex2bytes(pr.body), pkt=new Uint8Array([...b,...nbCks(b.slice(pr.skip))]);
+      let pkt; if(pr.txt) pkt=new TextEncoder().encode(pr.txt);
+      else { const b=hex2bytes(pr.body); pkt=new Uint8Array([...b,...nbCks(b.slice(pr.skip))]); }
       const n0=rxCount, h0=rxHist.length;
       try{
         if(w.c.properties.writeWithoutResponse&&w.c.writeValueWithoutResponse) await w.c.writeValueWithoutResponse(pkt);
