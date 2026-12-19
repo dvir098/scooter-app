@@ -120,6 +120,17 @@
 
 <!-- ============ EXPLORER ============ -->
 <section class="tab" id="tab-explore">
+  <div class="card" style="border-color:var(--acc)">
+    <h2>בדיקה אוטומטית</h2>
+    <p class="note">1. לחץ "בדוק פרוטוקולים" – האפליקציה תשלח בקשות קריאה בלבד (לא משנות כלום בקורקינט) ותבדוק על מה הוא עונה.<br>
+    2. לחץ "העתק דוח" והדבק לי אותו בצ'אט.</p>
+    <div class="row">
+      <button class="pri" id="btnProbe">🔎 בדוק פרוטוקולים</button>
+      <button id="btnReport">📋 העתק דוח</button>
+    </div>
+    <div id="probeOut" class="note" style="margin-top:8px"></div>
+  </div>
+
   <div class="card">
     <h2>שירותים ומאפיינים (GATT)</h2>
     <p class="note">אחרי החיבור תופיע כאן רשימת הערוצים של הקורקינט. בחר את הערוץ שכותבים אליו (TX) ואת הערוץ שמקבלים ממנו נתונים (RX / notify).</p>
@@ -386,6 +397,7 @@ $$("nav button").forEach(b=>b.onclick=()=>{
 });
 
 /* ---------------- BLE ---------------- */
+const listening=new Set();
 let device=null, server=null, txChar=null, rxChar=null, polling=false;
 const COMMON_SVCS = [NUS,0xffe0,0xfff0,0xffb0,0xffd0,0xff00,0xfee7,0xfe95,0xae00,0x180a,0x180f,0x1800,0x1801,
   "0000fee9-0000-1000-8000-00805f9b34fb","0000ae30-0000-1000-8000-00805f9b34fb"];
@@ -416,8 +428,9 @@ $("#btnConnect").onclick=async()=>{
   }catch(e){ log("שגיאה: "+e.message,"er"); toast(e.message); }
 };
 
+let allChars=[];
 async function discover(){
-  const box=$("#gatt"); box.innerHTML="";
+  const box=$("#gatt"); box.innerHTML=""; allChars=[]; listening.clear();
   let svcs=[];
   try{ svcs=await server.getPrimaryServices(); }catch(e){ log("לא נמצאו שירותים מוכרים. הוסף UUID בטאב פקודות → UUIDs נוספים.","er"); }
   for(const s of svcs){
@@ -425,6 +438,7 @@ async function discover(){
     d.innerHTML=`<div><b>שירות</b></div><div class="u">${s.uuid}</div>`;
     let chars=[]; try{ chars=await s.getCharacteristics(); }catch{}
     for(const c of chars){
+      allChars.push({s:s.uuid,c});
       const p=c.properties, props=Object.keys(Object.getPrototypeOf(p)).filter(k=>p[k]===true);
       const props2=["read","write","writeWithoutResponse","notify","indicate"].filter(k=>p[k]);
       const cd=document.createElement("div"); cd.className="chr";
@@ -440,6 +454,8 @@ async function discover(){
     box.appendChild(d);
   }
   if(!svcs.length) box.innerHTML='<p class="note">לא נמצאו שירותים נגישים.</p>';
+  // auto-subscribe to every notify/indicate characteristic
+  for(const {c} of allChars){ if(c.properties.notify||c.properties.indicate){ try{ await listen(c); }catch(e){ log("notify נכשל "+c.uuid+": "+e.message,"er"); } } }
   // Standard battery service bonus
   try{ const bs=await server.getPrimaryService(0x180f); const bl=await bs.getCharacteristic(0x2a19);
        const v=await bl.readValue(); showVal("battery",v.getUint8(0)); }catch{}
@@ -447,7 +463,6 @@ async function discover(){
 const short=u=>u.length>8?u.slice(4,8):u;
 const ascii=v=>[...new Uint8Array(v.buffer)].map(x=>x>=32&&x<127?String.fromCharCode(x):".").join("");
 
-const listening=new Set();
 async function listen(c){
   if(listening.has(c.uuid)) return;
   await c.startNotifications(); listening.add(c.uuid);
@@ -462,7 +477,13 @@ async function bindProfileChars(){
     if(cfg.tx) txChar=await s.getCharacteristic(normUuid(cfg.tx));
     if(cfg.rx){ rxChar=await s.getCharacteristic(normUuid(cfg.rx)); await listen(rxChar); }
     log("ערוצי הפרופיל מוכנים","rx");
-  }catch(e){ log("ערוצי הפרופיל לא נמצאו ("+e.message+"). בחר TX/RX בטאב סורק.","er"); }
+  }catch(e){
+    const pref=["6e400002","ffe1","fff2","fff1","ffe2"];
+    const w=allChars.filter(x=>x.c.properties.write||x.c.properties.writeWithoutResponse);
+    const pick=w.find(x=>pref.some(p=>x.c.uuid.includes(p)))||w[0];
+    if(pick){ txChar=pick.c; log("TX נבחר אוטומטית: "+pick.c.uuid,"rx"); }
+    else log("לא נמצא ערוץ כתיבה. בדוק בטאב סורק.","er");
+  }
 }
 
 async function writeBytes(b){
@@ -477,7 +498,9 @@ async function writeBytes(b){
 
 /* ---------------- RX: stream buffer, sniffer, parse ---------------- */
 let rxBuf=new Uint8Array(0);
+let rxCount=0; const rxHist=[];
 function onData(uuid,b){
+  rxCount++; rxHist.push(short(uuid)+": "+bytes2hex(b)); if(rxHist.length>60) rxHist.shift();
   log(`RX ${short(uuid)}: ${bytes2hex(b)}`,"rx");
   // re-assemble 55AA framed packets that span notifications
   if(cfg.cks==="ninebot"){
@@ -548,6 +571,64 @@ $$("[data-act]").forEach(b=>b.onclick=()=>runAction(b.dataset.act));
 $("#btnSend").onclick=async()=>{
   try{ await writeBytes(buildPacket($("#manualHex").value,$("#manualCks").checked)); }
   catch(e){ log(e.message,"er"); toast(e.message); }
+};
+
+/* ---------------- probe & report ---------------- */
+const nbCks=b=>{ let s=0; for(const x of b) s+=x; s=(s^0xFFFF)&0xFFFF; return [s&0xFF,s>>8]; };
+const PROBES=[
+  {name:"Xiaomi 55AA – סוללה", body:"55 AA 03 22 01 32 02", skip:2},
+  {name:"Xiaomi 55AA – מספר סידורי", body:"55 AA 03 20 01 10 0E", skip:2},
+  {name:"Ninebot 5AA5 – סוללה", body:"5A A5 01 3E 22 01 32 02", skip:2},
+  {name:"Ninebot 5AA5 – מספר סידורי", body:"5A A5 01 3E 20 01 10 0E", skip:2},
+];
+const probeResults=[];
+$("#btnProbe").onclick=async()=>{
+  if(!device?.gatt?.connected){ toast("קודם התחבר"); return; }
+  const out=$("#probeOut"); probeResults.length=0;
+  const writers=allChars.filter(x=>x.c.properties.write||x.c.properties.writeWithoutResponse);
+  if(!writers.length){ out.textContent="לא נמצאו ערוצי כתיבה."; return; }
+  out.textContent="בודק…";
+  // passive: are packets already flowing?
+  const before=rxCount; await sleep(1500);
+  probeResults.push("פסיבי (1.5 שנ'): "+(rxCount-before)+" חבילות");
+  for(const w of writers){
+    for(const pr of PROBES){
+      const b=hex2bytes(pr.body), pkt=new Uint8Array([...b,...nbCks(b.slice(pr.skip))]);
+      const n0=rxCount, h0=rxHist.length;
+      try{
+        if(w.c.properties.writeWithoutResponse&&w.c.writeValueWithoutResponse) await w.c.writeValueWithoutResponse(pkt);
+        else await w.c.writeValue(pkt);
+        log("PROBE → "+short(w.c.uuid)+": "+bytes2hex(pkt),"tx");
+      }catch(e){ probeResults.push(`${short(w.c.uuid)} | ${pr.name}: שגיאת כתיבה ${e.message}`); continue; }
+      await sleep(700);
+      const got=rxCount-n0;
+      probeResults.push(`${short(w.c.uuid)} | ${pr.name}: ${got?"✅ תשובה "+got+" – "+rxHist.slice(-Math.min(got,3)).join(" / "):"—"}`);
+      out.innerHTML=probeResults.map(x=>`<div class="pk">${x.replace(/</g,"&lt;")}</div>`).join("");
+    }
+  }
+  toast("הבדיקה הסתיימה – לחץ העתק דוח");
+};
+async function buildReport(){
+  const L=[];
+  L.push("=== Scooter BLE report ===");
+  L.push("Device: "+(device?.name||"?")+"  connected="+!!device?.gatt?.connected);
+  L.push("TX: "+(txChar?.uuid||"-"));
+  L.push("--- GATT ---");
+  for(const {s,c} of allChars){
+    const p=c.properties, props=["read","write","writeWithoutResponse","notify","indicate"].filter(k=>p[k]).join(",");
+    let val="";
+    if(p.read){ try{ const v=await c.readValue(); val=" = "+bytes2hex(new Uint8Array(v.buffer))+' "'+ascii(v)+'"'; }catch(e){ val=" (read err)"; } }
+    L.push(s+" / "+c.uuid+" ["+props+"]"+val);
+  }
+  L.push("--- Probe ---"); L.push(...(probeResults.length?probeResults:["(לא הורץ)"]));
+  L.push("--- Last RX ---"); L.push(...(rxHist.length?rxHist:["(אין)"]));
+  return L.join("\n");
+}
+$("#btnReport").onclick=async()=>{
+  if(!allChars.length){ toast("קודם התחבר"); return; }
+  const t=await buildReport();
+  try{ await navigator.clipboard.writeText(t); toast("הדוח הועתק – הדבק בצ'אט"); }
+  catch{ $("#probeOut").innerHTML='<textarea style="width:100%" rows="10">'+t.replace(/</g,"&lt;")+'</textarea>'; toast("סמן והעתק ידנית"); }
 };
 
 /* ---------------- polling ---------------- */
