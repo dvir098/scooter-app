@@ -328,14 +328,15 @@ const PRESETS = {
   },
   kukirin: {
     name:"KuKirin G2 / Rider G2 (FFF0, AA…BB)",
-    note:"פרוטוקול KuKirin: מסגרת AA + פקודה + XOR + BB, ופקודות טקסט (+CRZE וכו'). מבוסס על פענוח קהילתי של דגמי KuKirin אחרים – ייתכן שחלק מהפקודות שונות ב-G2. מצבי נסיעה ונעילה עדיין לא ידועים ל-G2.",
+    note:"פרוטוקול KuKirin: מסגרת AA + פקודה + XOR + BB, ופקודות טקסט (+CRZE וכו'). מבוסס על פענוח קהילתי של דגמי KuKirin אחרים – ייתכן שחלק מהפקודות שונות ב-G2. פקודות המצבים (AA 03 04 01 88 0X 00) ונעילה (+LOCK=1) ניסיוניות – נלקחו מדגם KuKirin אחר ולא אומתו על G2.",
     svc:"fff0", tx:"fff1", rx:"fff2", cks:"xor8", cksSkip:0, suffix:"BB",
     extra:"fff0", init:"txt:GETDEVID\ntxt:+VER?",
     actions:{
       lightOn:"AA 07 06 01", lightOff:"AA 07 06 00",
       kickOff:"AA 12 06 01", kickOn:"AA 12 06 00",
       cruiseOn:"txt:+CRZE=1", cruiseOff:"txt:+CRZE=0",
-      unlock:"txt:+LOCK=0"
+      unlock:"txt:+LOCK=0", lock:"txt:+LOCK=1",
+      mode1:"AA 03 04 01 88 01 00", mode2:"AA 03 04 01 88 02 00", mode3:"AA 03 04 01 88 03 00"
     },
     poll:"", pollMs:300,
     parse:{
