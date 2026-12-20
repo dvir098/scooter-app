@@ -88,6 +88,7 @@
       <div class="stat"><div class="v" id="sPower">--</div><div class="l">הספק (W)</div></div>
       <div class="stat"><div class="v" id="sLimit">--</div><div class="l">מהירות מרבית במצב (קמ"ש)</div></div>
     </div>
+    <p class="note" id="sKick" style="margin:10px 0 0">התנעה בדחיפה: --</p>
     <div class="row" style="margin-top:10px">
       <label style="flex:1">כיול מהירות: מה הצג של הקורקינט מראה עכשיו?
         <input id="calSpeed" type="number" inputmode="decimal" placeholder="למשל 20" style="width:100%"></label>
@@ -346,13 +347,13 @@ const PRESETS = {
   },
   kukirin: {
     name:"KuKirin G2 / Rider G2 (FFF0, F0 4C)",
-    ver:5,
+    ver:6,
     note:"פקודות ופענוח נלקחו מהקוד של אפליקציית Scooter Manager for KuKirin (com.unofficial.kukirinmanager 1.24.3), מחלקת KuKirin G2: גלגל 10 אינץ', ערוצים FFF0/FFF1/FFF2, פקודות F0 4C בלי checksum. 'שחרור' מחזיר מגבלות 15/20/25 קמ\"ש למצבים 1/2/3.",
     svc:"fff0", tx:"fff1", rx:"fff2", cks:"none", cksSkip:0, suffix:"", extra:"fff0", init:"",
     actions:{
-      lightOn:"F0 4C 02 00", lightOff:"F0 4C 02 01",
-      cruiseOn:"F0 4C 13 01", cruiseOff:"F0 4C 13 00",
-      kickOff:"F0 4C 12 01", kickOn:"F0 4C 12 00",
+      kickOff:"F0 4C 02 00", kickOn:"F0 4C 02 01",
+      lightOn:"F0 4C 13 01", lightOff:"F0 4C 13 00",
+      cruiseOn:"F0 4C 12 01", cruiseOff:"F0 4C 12 00",
       mode1:"F0 4C 03 01", mode2:"F0 4C 03 02", mode3:"F0 4C 03 03",
       lock:"F0 52 03 32 16 0E 01 32 19 0E 01 32 1C 0E 01",
       unlock:"F0 52 03 32 16 D2 0F 32 19 18 15 32 1C 5E 1A"
@@ -365,7 +366,8 @@ const PRESETS = {
       odo:[{match:"", size:20, off:10, len:4, le:true, signed:false, scale:0.1}],
       limit:[{match:"", size:20, off:0, len:1, le:true, signed:false, scale:1}],
       gear:[{match:"", size:20, off:5, len:1, le:true, signed:false, scale:1}],
-      power:[{match:"", size:11, off:8, len:2, le:true, signed:false, scale:1}]
+      power:[{match:"", size:11, off:8, len:2, le:true, signed:false, scale:1}],
+      kick:[{match:"", size:20, off:14, len:1, le:true, signed:false, scale:1, mask:2}]
     }
   },
   kukirinOld: {
@@ -624,10 +626,11 @@ function handlePacket(b){
     if(p.size && b.length!==p.size) continue;
     if(!matchPrefix(b,p.match)) continue;
     const v=readNum(b,p.off,p.len,p.le,p.signed);
-    if(v!==null){ lastRaw[k]=v; showVal(k,v*p.scale); }
+    if(v!==null){ const vv=p.mask?((v&p.mask)?1:0):v; lastRaw[k]=vv; showVal(k,vv*p.scale); }
   }
 }
 function showVal(k,v){
+  if(k==="kick"){ $("#sKick").textContent = v ? "🟢 התנעה בדחיפה כבויה – מתניע מאפס" : "🦶 התנעה בדחיפה פעילה – צריך לדחוף"; return; }
   if(k==="gear"){ $$("#modeBtns button").forEach(b=>b.classList.toggle("sel",b.dataset.act==="mode"+Math.round(v))); return; }
   const f={speed:"#sSpeed",voltage:"#sVolt",odo:"#sOdo",temp:"#sTemp",power:"#sPower",limit:"#sLimit"}[k];
   if(k==="battery"){ const pct=Math.max(0,Math.min(100,Math.round(v)));
