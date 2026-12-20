@@ -127,6 +127,17 @@
 
 <!-- ============ EXPLORER ============ -->
 <section class="tab" id="tab-explore">
+  <div class="card" style="border-color:var(--warn)">
+    <h2>🔬 גילוי פקודות אוטומטי</h2>
+    <p class="note">האפליקציה תנסה כ-80 פקודות אפשריות, אחת אחת, ותבדוק אחרי כל אחת אם משהו השתנה בקורקינט (מצב נסיעה, אור וכו'). זה לוקח כ-3 דקות.<br>
+    <b style="color:var(--warn)">⚠️ הקורקינט חייב לעמוד על המעמד, גלגל באוויר, אף אחד לא עליו, ובלי לגעת בכלום בזמן הבדיקה.</b></p>
+    <div class="row">
+      <button class="pri" id="btnDisc">🔬 התחל גילוי</button>
+      <button id="btnDiscStop">עצור</button>
+    </div>
+    <div id="discOut" class="note" style="margin-top:8px"></div>
+  </div>
+
   <div class="card" style="border-color:var(--acc)">
     <h2>בדיקה אוטומטית</h2>
     <p class="note">1. לחץ "בדוק פרוטוקולים" – האפליקציה תשלח בקשות קריאה בלבד (לא משנות כלום בקורקינט) ותבדוק על מה הוא עונה.<br>
@@ -582,6 +593,7 @@ function readNum(b,off,len,le,signed){
 }
 const lastRaw={};
 function handlePacket(b){
+  if(b.length===20||b.length===11) lastBySize[b.length]=b;
   sniff(b);
   for(const [k,pp] of Object.entries(cfg.parse||{})) for(const p of [].concat(pp)){
     if(p.size && b.length!==p.size) continue;
@@ -626,6 +638,46 @@ $$("[data-act]").forEach(b=>b.onclick=()=>runAction(b.dataset.act));
 $("#btnSend").onclick=async()=>{
   try{ await writeBytes(buildPacket($("#manualHex").value,$("#manualCks").checked)); }
   catch(e){ log(e.message,"er"); toast(e.message); }
+};
+
+/* ---------------- automatic command discovery ---------------- */
+const lastBySize={};
+const VOLATILE={20:new Set([4,6,7,8,9,17,18]),11:new Set([0,1,8,9])};
+const xorBB=arr=>{ let x=0; for(const v of arr) x^=v; return new Uint8Array([...arr,x,0xBB]); };
+function discCandidates(){
+  const c=[];
+  for(const g of [1,2,3]) c.push({name:`AA 03 04 01 88 0${g} 00 (מצב ${g})`, bytes:xorBB([0xAA,3,4,1,0x88,g,0])});
+  for(let op=1;op<=0x1F;op++) for(const v of [1,0])
+    c.push({name:`AA ${op.toString(16).padStart(2,"0").toUpperCase()} 06 0${v}`, bytes:xorBB([0xAA,op,6,v])});
+  for(const t of ["+GEAR=1","+GEAR=2","+GEAR=3","+MODE=1","+MODE=2","+MODE=3","+LIGHT=1","+LIGHT=0","+HDLT=1","+HDLT=0"])
+    c.push({name:"טקסט "+t, bytes:new TextEncoder().encode(t)});
+  if(lastBySize[20]) for(const g of [1,2,3]){ const b=new Uint8Array(lastBySize[20]); b[5]=g; c.push({name:`הד חבילת מצב עם מצב ${g}`, bytes:b}); }
+  return c;
+}
+function stableDiff(base){
+  const out=[];
+  for(const sz of [20,11]){ const a=base[sz], b=lastBySize[sz]; if(!a||!b) continue;
+    for(let i=0;i<sz;i++) if(!VOLATILE[sz].has(i) && a[i]!==b[i]) out.push(`[${sz}] בייט ${i}: ${a[i].toString(16).toUpperCase()}→${b[i].toString(16).toUpperCase()}`); }
+  return out;
+}
+let discRun=false; const discFound=[];
+$("#btnDiscStop").onclick=()=>{ discRun=false; };
+$("#btnDisc").onclick=async()=>{
+  if(!device?.gatt?.connected||!txChar){ toast("קודם התחבר"); return; }
+  if(!lastBySize[20]){ toast("לא מתקבלים נתונים מהקורקינט עדיין"); return; }
+  if(!confirm("הקורקינט על המעמד, הגלגל באוויר ואף אחד לא עליו?")) return;
+  const out=$("#discOut"), cands=discCandidates(); discRun=true; discFound.length=0;
+  for(let i=0;i<cands.length && discRun && device?.gatt?.connected;i++){
+    const c=cands[i]; out.innerHTML=`בודק ${i+1}/${cands.length}: ${c.name}<br>נמצאו: ${discFound.length}`+discFound.map(f=>`<div class="pk">✅ ${f}</div>`).join("");
+    const base={20:lastBySize[20]&&new Uint8Array(lastBySize[20]),11:lastBySize[11]&&new Uint8Array(lastBySize[11])};
+    try{ await writeBytes(c.bytes); }catch(e){ log(e.message,"er"); continue; }
+    await sleep(1800);
+    const d=stableDiff(base);
+    if(d.length){ const f=c.name+" ⇒ "+d.join(", "); discFound.push(f); log("✅ גילוי: "+f,"rx"); }
+  }
+  discRun=false;
+  out.innerHTML=`הסתיים. נמצאו ${discFound.length} פקודות שמשנות משהו:`+discFound.map(f=>`<div class="pk">✅ ${f}</div>`).join("")+
+    `<p>לחץ "העתק דוח" למטה ושלח לי.</p>`;
 };
 
 /* ---------------- speed calibration ---------------- */
@@ -688,6 +740,7 @@ async function buildReport(){
     if(p.read){ try{ const v=await c.readValue(); val=" = "+bytes2hex(new Uint8Array(v.buffer))+' "'+ascii(v)+'"'; }catch(e){ val=" (read err)"; } }
     L.push(s+" / "+c.uuid+" ["+props+"]"+val);
   }
+  L.push("--- Discovery ---"); L.push(...(discFound.length?discFound:["(לא נמצא / לא הורץ)"]));
   L.push("--- Probe ---"); L.push(...(probeResults.length?probeResults:["(לא הורץ)"]));
   L.push("--- Last RX ---"); L.push(...(rxHist.length?rxHist:["(אין)"]));
   return L.join("\n");
