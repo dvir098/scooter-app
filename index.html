@@ -89,6 +89,11 @@
       <div class="stat"><div class="v" id="sLimit">--</div><div class="l">מהירות מרבית במצב (קמ"ש)</div></div>
     </div>
     <div class="row" style="margin-top:10px">
+      <label style="flex:1">כיול מהירות: מה הצג של הקורקינט מראה עכשיו?
+        <input id="calSpeed" type="number" inputmode="decimal" placeholder="למשל 20" style="width:100%"></label>
+      <button id="btnCal">כייל</button>
+    </div>
+    <div class="row" style="margin-top:10px">
       <button id="btnPoll">▶ התחל ריענון נתונים</button>
       <span class="note" id="pollState"></span>
     </div>
@@ -575,13 +580,14 @@ function readNum(b,off,len,le,signed){
   if(signed){ const max=2**(8*len); if(v>=max/2) v-=max; }
   return v;
 }
+const lastRaw={};
 function handlePacket(b){
   sniff(b);
   for(const [k,pp] of Object.entries(cfg.parse||{})) for(const p of [].concat(pp)){
     if(p.size && b.length!==p.size) continue;
     if(!matchPrefix(b,p.match)) continue;
     const v=readNum(b,p.off,p.len,p.le,p.signed);
-    if(v!==null) showVal(k,v*p.scale);
+    if(v!==null){ lastRaw[k]=v; showVal(k,v*p.scale); }
   }
 }
 function showVal(k,v){
@@ -620,6 +626,16 @@ $$("[data-act]").forEach(b=>b.onclick=()=>runAction(b.dataset.act));
 $("#btnSend").onclick=async()=>{
   try{ await writeBytes(buildPacket($("#manualHex").value,$("#manualCks").checked)); }
   catch(e){ log(e.message,"er"); toast(e.message); }
+};
+
+/* ---------------- speed calibration ---------------- */
+$("#btnCal").onclick=()=>{
+  const real=parseFloat($("#calSpeed").value), raw=lastRaw.speed;
+  if(!(real>0)){ toast("הכנס את המהירות שמוצגת בצג"); return; }
+  if(!raw){ toast("הגלגל צריך להסתובב בזמן הכיול"); return; }
+  const r=[].concat(cfg.parse.speed); r[0]={...r[0],scale:real/raw}; cfg.parse.speed=r;
+  localStorage.setItem("scooterCfg",JSON.stringify(cfg)); renderCfg();
+  showVal("speed",real); toast("כויל ✓ (ערך גולמי "+raw+")"); log("כיול מהירות: raw="+raw+" → "+real+" קמ\"ש, מקדם "+(real/raw).toFixed(5),"rx");
 };
 
 /* ---------------- probe & report ---------------- */
