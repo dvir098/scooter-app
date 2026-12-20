@@ -345,7 +345,31 @@ const PRESETS = {
     cks:"none", cksSkip:0, extra:"", actions:{}, poll:"", pollMs:300, parse:{}
   },
   kukirin: {
-    name:"KuKirin G2 / Rider G2 (FFF0, AA…BB)",
+    name:"KuKirin G2 / Rider G2 (FFF0, F0 4C)",
+    ver:5,
+    note:"פקודות ופענוח נלקחו מהקוד של אפליקציית Scooter Manager for KuKirin (com.unofficial.kukirinmanager 1.24.3), מחלקת KuKirin G2: גלגל 10 אינץ', ערוצים FFF0/FFF1/FFF2, פקודות F0 4C בלי checksum. 'שחרור' מחזיר מגבלות 15/20/25 קמ\"ש למצבים 1/2/3.",
+    svc:"fff0", tx:"fff1", rx:"fff2", cks:"none", cksSkip:0, suffix:"", extra:"fff0", init:"",
+    actions:{
+      lightOn:"F0 4C 02 00", lightOff:"F0 4C 02 01",
+      cruiseOn:"F0 4C 13 01", cruiseOff:"F0 4C 13 00",
+      kickOff:"F0 4C 12 01", kickOn:"F0 4C 12 00",
+      mode1:"F0 4C 03 01", mode2:"F0 4C 03 02", mode3:"F0 4C 03 03",
+      lock:"F0 52 03 32 16 0E 01 32 19 0E 01 32 1C 0E 01",
+      unlock:"F0 52 03 32 16 D2 0F 32 19 18 15 32 1C 5E 1A"
+    },
+    poll:"", pollMs:300,
+    parse:{
+      battery:[{match:"", size:20, off:18, len:1, le:true, signed:false, scale:1}],
+      speed:[{match:"", size:20, off:6, len:2, le:true, signed:false, scale:0.0478779}],
+      voltage:[{match:"", size:20, off:8, len:2, le:true, signed:false, scale:0.01}],
+      odo:[{match:"", size:20, off:10, len:4, le:true, signed:false, scale:0.1}],
+      limit:[{match:"", size:20, off:0, len:1, le:true, signed:false, scale:1}],
+      gear:[{match:"", size:20, off:5, len:1, le:true, signed:false, scale:1}],
+      power:[{match:"", size:11, off:8, len:2, le:true, signed:false, scale:1}]
+    }
+  },
+  kukirinOld: {
+    name:"KuKirin ישן (AA…BB) – לא ל-G2",
     ver:4,
     note:"פרוטוקול KuKirin: מסגרת AA + פקודה + XOR + BB, ופקודות טקסט (+CRZE וכו'). מבוסס על פענוח קהילתי של דגמי KuKirin אחרים – ייתכן שחלק מהפקודות שונות ב-G2. פקודות המצבים (AA 03 04 01 88 0X 00) ונעילה (+LOCK=1) ניסיוניות – נלקחו מדגם KuKirin אחר ולא אומתו על G2.",
     svc:"fff0", tx:"fff1", rx:"fff2", cks:"xor8", cksSkip:0, suffix:"BB",
@@ -391,7 +415,7 @@ const PRESETS = {
   }
 };
 let cfg = JSON.parse(localStorage.getItem("scooterCfg")||"null") || structuredClone(PRESETS.kukirin);
-if(/fff0/i.test(cfg.svc||"") && (cfg.ver||0)<PRESETS.kukirin.ver){ const oldSp=[].concat(cfg.parse?.speed||[])[0]; cfg=structuredClone(PRESETS.kukirin); if(oldSp&&oldSp.size===20&&oldSp.scale!==0.01) cfg.parse.speed[0].scale=oldSp.scale; localStorage.setItem("scooterCfg",JSON.stringify(cfg)); }
+if(/fff0/i.test(cfg.svc||"") && (cfg.ver||0)<PRESETS.kukirin.ver){ const oldSp=[].concat(cfg.parse?.speed||[])[0]; cfg=structuredClone(PRESETS.kukirin); if(oldSp&&oldSp.size===20&&oldSp.calibrated&&(cfg.ver||0)>=5) cfg.parse.speed[0].scale=oldSp.scale; localStorage.setItem("scooterCfg",JSON.stringify(cfg)); }
 
 /* ---------------- config UI ---------------- */
 function renderCfg(){
@@ -686,7 +710,7 @@ $("#btnCal").onclick=()=>{
   const real=parseFloat($("#calSpeed").value), raw=lastRaw.speed;
   if(!(real>0)){ toast("הכנס את המהירות שמוצגת בצג"); return; }
   if(!raw){ toast("הגלגל צריך להסתובב בזמן הכיול"); return; }
-  const r=[].concat(cfg.parse.speed); r[0]={...r[0],scale:real/raw}; cfg.parse.speed=r;
+  const r=[].concat(cfg.parse.speed); r[0]={...r[0],scale:real/raw,calibrated:true}; cfg.parse.speed=r;
   localStorage.setItem("scooterCfg",JSON.stringify(cfg)); renderCfg();
   showVal("speed",real); toast("כויל ✓ (ערך גולמי "+raw+")"); log("כיול מהירות: raw="+raw+" → "+real+" קמ\"ש, מקדם "+(real/raw).toFixed(5),"rx");
 };
